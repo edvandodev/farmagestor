@@ -1,0 +1,6 @@
+{
+  "name": "FarmaGestor",
+  "description": "Sistema completo de gestão de farmácia com controle de estoque, PDV, caixa e clientes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
