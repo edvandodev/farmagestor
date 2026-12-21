@@ -1,0 +1,42 @@
+name: Testar atualização no Windows
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: farmagestor-atualizado
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Gerar uma versão anterior apenas para este teste
+        run: |
+          $target = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "TARGET=$target" >> $env:GITHUB_ENV
+          npm pkg set version=1.2.9
+          npm run desktop:build
+      - name: Instalar no Windows temporário
+        run: |
+          $dir = "$env:RUNNER_TEMP\FarmaTeste"
+          $p = Start-Process -FilePath '.\release-operacao\FarmaGestor-Operacao-Setup-1.2.9.exe' -ArgumentList "/S /currentuser /D=$dir" -Wait -PassThru
+          if ($p.ExitCode) { throw "NSIS $($p.ExitCode)" }
+          $exe = "$dir\FarmaGestor Operacao.exe"
+          if (!(Test-Path $exe)) { throw 'Instalação ausente' }
+          "APP_EXE=$exe" >> $env:GITHUB_ENV
+          npm install --prefix "$env:RUNNER_TEMP\automation" --ignore-scripts playwright-core@1.56.1
+      - name: Verificar, baixar, instalar e confirmar reinício
+        run: node scripts/update-smoke.cjs
+      - name: Diagnóstico do atualizador
+        if: failure()
+        run: |
+          Get-ChildItem $env:APPDATA -Filter main.log -Recurse -ErrorAction SilentlyContinue |
+            Where-Object FullName -Match 'farmagestor' |
+            ForEach-Object { Get-Content $_.FullName -Tail 25 | ForEach-Object { $_ -replace 'https://\S+\?\S+', '[url]' } }
