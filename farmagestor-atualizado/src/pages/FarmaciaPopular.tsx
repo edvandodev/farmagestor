@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useRef, useState, useMemo } from 'react';
+import { DEFAULT_MIN_STOCK } from '../lib/stock';
+import * as XLSX from 'xlsx';
 import { 
   Users, 
   FileText, 
@@ -12,7 +14,6 @@ import {
   UserCheck,
   ClipboardList,
   Clock,
-  CheckCircle2,
   X,
   Printer,
   FileSpreadsheet,
@@ -20,19 +21,25 @@ import {
   Filter,
   Eye,
   Trash2,
-  File,
-  Paperclip
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn, formatCurrency } from '../lib/utils';
-import { saveRecipeAttachment } from '../lib/fileStorage';
 import { Recipe, Customer, Sale, Product } from '../types';
 import FarmaciaPopularIcon from '../components/FarmaciaPopularIcon';
 import MoneyInput from '../components/MoneyInput';
+import RecipeFormModal from '../components/RecipeFormModal';
+import { RecipeAttachmentLinks } from '../components/RecipeAttachmentPreview';
+import PrescriptionDetails from '../components/PrescriptionDetails';
+import { countRecipeDocuments } from '../lib/recipeAttachments';
+import { useToast } from '../components/ToastProvider';
+import { useFocusManagement, useEscapeKey } from '../hooks/useFocusManagement';
+
+const getRecipeClientId = (recipe: any) => recipe.clientId || recipe.customerId || '';
 
 export default function FarmaciaPopular({ system, onNavigateToCustomer }: { system: any, onNavigateToCustomer: (id: string) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'customers' | 'recipes' | 'products' | 'reports'>('overview');
-  const { customers, recipes, products, sales, updateSale, addRecipe, updateRecipe, deleteRecipe, updateProduct } = system;
+  const { customers, products, sales, updateSale, addRecipe, updateRecipe, deleteRecipe, updateProduct, addProduct } = system;
+  const recipes = system.recipes.filter(recipe => !recipe.customerDocuments);
 
   const fpCustomers = customers.filter((c: Customer) => c.isFarmaciaPopular);
   const fpSales = sales.filter((s: Sale) => s.paymentMethod === 'Farmácia Popular');
@@ -42,8 +49,8 @@ export default function FarmaciaPopular({ system, onNavigateToCustomer }: { syst
     switch (activeTab) {
       case 'overview': return <Overview fpCustomers={fpCustomers} recipes={recipes} fpSales={fpSales} setActiveTab={setActiveTab} fpProducts={fpProducts} />;
       case 'customers': return <CustomersTab fpCustomers={fpCustomers} fpSales={fpSales} recipes={recipes} system={system} onNavigateToCustomer={onNavigateToCustomer} />;
-      case 'recipes': return <RecipesTab recipes={recipes} customers={fpCustomers} addRecipe={addRecipe} updateRecipe={updateRecipe} deleteRecipe={deleteRecipe} />;
-      case 'products': return <ProductsTab fpProducts={fpProducts} products={products} updateProduct={updateProduct} />;
+      case 'recipes': return <RecipesTab accountUid={system.accountUid} recipes={recipes} customers={fpCustomers} addRecipe={addRecipe} updateRecipe={updateRecipe} deleteRecipe={deleteRecipe} />;
+      case 'products': return <ProductsTab fpProducts={fpProducts} products={products} updateProduct={updateProduct} addProduct={addProduct} />;
       case 'reports': return <ReportsTab fpSales={fpSales} updateSale={updateSale} />;
       default: return <Overview fpCustomers={fpCustomers} recipes={recipes} fpSales={fpSales} setActiveTab={setActiveTab} fpProducts={fpProducts} />;
     }
@@ -66,7 +73,7 @@ export default function FarmaciaPopular({ system, onNavigateToCustomer }: { syst
         {[
           { id: 'overview', label: 'Visão Geral', icon: BarChart3 },
           { id: 'customers', label: 'Clientes', icon: Users },
-          { id: 'recipes', label: 'Receitas', icon: FileText },
+          { id: 'recipes', label: 'Documentos', icon: FileText },
           { id: 'products', label: 'Produtos', icon: ClipboardList },
           { id: 'reports', label: 'Relatórios', icon: ClipboardList },
         ].map((tab) => (
@@ -172,7 +179,7 @@ function Overview({ fpCustomers, recipes, fpSales, setActiveTab, fpProducts }: a
                     "text-xs font-bold",
                     r.status === 'vencida' ? 'text-red-600' : 'text-orange-600'
                   )}>
-                    {new Date(r.expirationDate).toLocaleDateString('pt-BR')}
+                    {r.expirationDate ? new Date(`${r.expirationDate}T12:00:00`).toLocaleDateString('pt-BR') : 'Sem validade informada'}
                   </p>
                   <span className={cn(
                     "text-[8px] font-black uppercase px-2 py-0.5 rounded-full",
@@ -204,11 +211,11 @@ function Overview({ fpCustomers, recipes, fpSales, setActiveTab, fpProducts }: a
                 </p>
               </div>
             )}
-            {fpCustomers.filter((c: any) => !recipes.some((r: any) => r.customerId === c.id)).length > 0 && (
+            {fpCustomers.filter((c: any) => !recipes.some((r: any) => getRecipeClientId(r) === c.id)).length > 0 && (
               <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-xl border border-blue-100">
                 <FileText className="text-blue-600" size={20} />
                 <p className="text-xs font-bold text-blue-700">
-                  {fpCustomers.filter((c: any) => !recipes.some((r: any) => r.customerId === c.id)).length} clientes FP estão sem receitas cadastradas.
+                  {fpCustomers.filter((c: any) => !recipes.some((r: any) => getRecipeClientId(r) === c.id)).length} clientes FP estão sem receitas cadastradas.
                 </p>
               </div>
             )}
@@ -232,7 +239,7 @@ function Overview({ fpCustomers, recipes, fpSales, setActiveTab, fpProducts }: a
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
-              <tr className="bg-gray-50 text-gray-400 text-[10px] font-black uppercase tracking-widest border-b border-gray-100">
+              <tr className="bg-gray-50 text-gray-400 text-[10px] font-semibold tracking-wide border-b border-gray-100">
                 <th className="px-6 py-3">Data</th>
                 <th className="px-6 py-3">Cliente</th>
                 <th className="px-6 py-3">Produto</th>
@@ -285,7 +292,6 @@ function Overview({ fpCustomers, recipes, fpSales, setActiveTab, fpProducts }: a
 function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCustomer }: any) {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const filtered = fpCustomers.filter((c: any) => 
     c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
@@ -310,10 +316,10 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
       <div className="card overflow-hidden">
         <table className="w-full text-left">
           <thead>
-            <tr className="bg-gray-50 text-gray-400 text-[10px] font-black uppercase tracking-widest border-b border-gray-100">
+            <tr className="bg-gray-50 text-gray-400 text-[10px] font-semibold tracking-wide border-b border-gray-100">
               <th className="px-6 py-3">Nome</th>
               <th className="px-6 py-3">CPF / Contato</th>
-              <th className="px-6 py-3 text-center">Receitas</th>
+              <th className="px-6 py-3 text-center">Documentos</th>
               <th className="px-6 py-3">Última Compra FP</th>
               <th className="px-6 py-3">Total Comprado (FP)</th>
               <th className="px-6 py-3 text-center">Status</th>
@@ -322,7 +328,7 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
           </thead>
           <tbody className="divide-y divide-gray-100">
             {filtered.map((customer: any) => {
-              const customerRecipes = recipes.filter((r: any) => r.clientId === customer.id);
+              const customerRecipes = recipes.filter((r: any) => getRecipeClientId(r) === customer.id);
               const customerSales = fpSales.filter((s: any) => s.customerId === customer.id);
               const isExpanded = expandedId === customer.id;
               const lastSale = customerSales[0];
@@ -347,7 +353,7 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
                       <p className="text-[10px] text-gray-400">{customer.phone}</p>
                     </td>
                     <td className="px-6 py-4 text-center">
-                      <span className="text-xs font-bold text-gray-900">{customerRecipes.length}</span>
+                      <span className="text-xs font-bold text-gray-900">{countRecipeDocuments(customerRecipes)}</span>
                     </td>
                     <td className="px-6 py-4 text-xs text-gray-500 italic">
                       {lastSale ? new Date(lastSale.date).toLocaleDateString('pt-BR') : '---'}
@@ -377,6 +383,8 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
                             e.stopPropagation();
                             setExpandedId(isExpanded ? null : customer.id);
                           }}
+                          aria-label={isExpanded ? 'Recolher documentos do cliente' : 'Mostrar documentos do cliente'}
+                          aria-expanded={isExpanded}
                           className="p-1.5 text-gray-400 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-all"
                         >
                           <ChevronRight className={cn("transition-transform", isExpanded && "rotate-90")} size={16} />
@@ -396,36 +404,20 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
                           >
                             <h5 className="text-[9px] font-black text-gray-400 uppercase tracking-widest flex items-center gap-2">
                               <FileText size={12} className="text-brand-600" />
-                              Receitas do Cliente
+                              Documentos do cliente
                             </h5>
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                               {customerRecipes.map((recipe: any) => (
                                 <div key={recipe.id} className="bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex flex-col justify-between">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <p className="text-[9px] font-bold text-gray-400 uppercase">Validade: {new Date(recipe.expirationDate).toLocaleDateString()}</p>
-                                      <span className={cn(
-                                        "text-[7px] font-black uppercase px-1.5 py-0.5 rounded-full",
-                                        recipe.status === 'valida' ? 'bg-green-100 text-green-700' :
-                                        recipe.status === 'vencendo' ? 'bg-orange-100 text-orange-700' :
-                                        'bg-red-100 text-red-700'
-                                      )}>
-                                        {recipe.status}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] font-bold text-gray-900 line-clamp-1">{recipe.medicationDescription || 'Sem descrição'}</p>
+                                  <div className="space-y-3">
+                                    <RecipeAttachmentLinks recipe={recipe} accountUid={system.accountUid} />
+                                    <PrescriptionDetails recipe={recipe} />
                                   </div>
-                                  <button 
-                                    onClick={() => setPreviewUrl(recipe.fileUrl)}
-                                    className="mt-3 w-full py-1.5 bg-brand-50 text-brand-600 rounded-lg text-[9px] font-black uppercase tracking-tight hover:bg-brand-100 transition-colors flex items-center justify-center gap-1.5"
-                                  >
-                                    <Eye size={12} /> Ver Anexo
-                                  </button>
                                 </div>
                               ))}
                               {customerRecipes.length === 0 && (
                                 <div className="col-span-full py-4 text-center text-gray-400 text-xs italic">
-                                  Nenhuma receita vinculada a este cliente.
+                                  Nenhum documento vinculado a este cliente.
                                 </div>
                               )}
                             </div>
@@ -441,159 +433,32 @@ function CustomersTab({ fpCustomers, fpSales, recipes, system, onNavigateToCusto
         </table>
       </div>
 
-      {/* Preview Modal */}
-      <AnimatePresence>
-        {previewUrl && (
-          <div
-            className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setPreviewUrl(null);
-            }}
-          >
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl h-[90vh] overflow-hidden flex flex-col"
-            >
-              <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-                <h3 className="font-bold">Visualização do Anexo</h3>
-                <button onClick={() => setPreviewUrl(null)} className="text-gray-400 hover:text-gray-600"><X /></button>
-              </div>
-              <div className="flex-1 bg-gray-100 relative overflow-auto">
-                {previewUrl.includes('data:application/pdf') || previewUrl.toLowerCase().includes('.pdf') ? (
-                  <iframe src={previewUrl} className="w-full h-full" />
-                ) : (
-                  <img src={previewUrl} alt="Receita" className="max-w-none mx-auto p-4" />
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
 
-function RecipesTab({ recipes, customers, addRecipe, updateRecipe, deleteRecipe }: any) {
+function RecipesTab({ accountUid, recipes, customers, addRecipe, updateRecipe, deleteRecipe }: any) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [file, setFile] = useState<{ name: string; type: string; size: number; url: string; data?: string; rawFile?: File } | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState<string | null>(null);
 
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const query = searchTerm.trim().toLocaleLowerCase('pt-BR');
+  const customersById = new Map<string, Customer>(customers.map((customer: Customer) => [customer.id, customer]));
+  const groupedRecipes = new Map<string, { name: string; cpf: string; recipes: Recipe[] }>();
+  for (const recipe of recipes as Recipe[]) {
+    const clientId = getRecipeClientId(recipe);
+    const customer = customersById.get(clientId);
+    const name = customer?.name || recipe.clientName || 'Cliente não identificado';
+    const cpf = customer?.cpf || recipe.clientCpf || '';
+    const matchesSearch = [name, cpf, recipe.clientName, recipe.clientCpf, recipe.medicationDescription]
+      .some(value => String(value || '').toLocaleLowerCase('pt-BR').includes(query));
+    if (!matchesSearch) continue;
 
-  const filtered = recipes.filter((r: any) => 
-    r.clientName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    r.clientCpf.includes(searchTerm) ||
-    r.medicationDescription?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setFile({
-          name: selectedFile.name,
-          type: selectedFile.type,
-          size: selectedFile.size,
-          url: URL.createObjectURL(selectedFile),
-          data: event.target?.result as string,
-          rawFile: selectedFile
-        });
-      };
-      reader.readAsDataURL(selectedFile);
-    }
-  };
-
-  const handleRemoveFile = () => {
-    setFile(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
-
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isSaving) return;
-
-    const formData = new FormData(e.currentTarget);
-    const clientId = formData.get('clientId') as string;
-    const customer = customers.find((c: any) => c.id === clientId);
-
-    if (!customer) {
-      alert('Selecione um cliente.');
-      return;
-    }
-
-    if (!file && !editingRecipe?.fileUrl && !editingRecipe?.fileData) {
-      alert('Anexe uma foto ou PDF da receita.');
-      return;
-    }
-
-    const expirationDate = formData.get('expirationDate') as string;
-    if (!expirationDate) {
-      alert('Informe a data de validade da receita.');
-      return;
-    }
-
-    const recipeId = editingRecipe?.id || Math.random().toString(36).substr(2, 9);
-    const currentExpiry = new Date(expirationDate);
-    const today = new Date();
-    const diffDays = Math.ceil((currentExpiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    
-    let status: Recipe['status'] = 'valida';
-    if (diffDays < 0) status = 'vencida';
-    else if (diffDays <= 30) status = 'vencendo';
-
-    setIsSaving(true);
-
-    try {
-      const attachmentUrl = file?.rawFile
-        ? await saveRecipeAttachment(file.rawFile, recipeId)
-        : editingRecipe?.fileUrl || editingRecipe?.fileData;
-
-      const recipeData = {
-        clientId,
-        clientName: customer.name,
-        clientCpf: customer.cpf,
-        fileName: file?.name || editingRecipe?.fileName,
-        fileType: file?.type || editingRecipe?.fileType,
-        fileSize: file?.size || editingRecipe?.fileSize,
-        fileUrl: attachmentUrl,
-        fileData: attachmentUrl?.startsWith('data:') ? attachmentUrl : editingRecipe?.fileData,
-        doctorName: formData.get('doctorName') as string,
-        doctorCrm: formData.get('doctorCrm') as string,
-        doctorCrmUf: formData.get('doctorCrmUf') as string,
-        issueDate: formData.get('issueDate') as string,
-        expirationDate,
-        medicationDescription: formData.get('medicationDescription') as string,
-        notes: formData.get('notes') as string,
-      };
-
-      if (editingRecipe) {
-        updateRecipe({ ...editingRecipe, ...recipeData, id: recipeId, status, updatedAt: new Date().toISOString() });
-      } else {
-        addRecipe({ 
-          ...recipeData, 
-          status, 
-          id: recipeId,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        });
-      }
-
-      setIsModalOpen(false);
-      setEditingRecipe(null);
-      setFile(null);
-    } catch (error) {
-      console.error(error);
-      alert('Não foi possível salvar o anexo da receita. Verifique sua conexão e as regras do Firebase Storage.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
+    const key = clientId ? `cliente:${clientId}` : `receita:${recipe.id}`;
+    const group = groupedRecipes.get(key);
+    if (group) group.recipes.push(recipe);
+    else groupedRecipes.set(key, { name, cpf, recipes: [recipe] });
+  }
 
   return (
     <div className="space-y-6">
@@ -602,291 +467,302 @@ function RecipesTab({ recipes, customers, addRecipe, updateRecipe, deleteRecipe 
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
           <input 
             type="text" 
-            placeholder="Pesquisar por cliente, CPF ou medicamento..." 
+            aria-label="Buscar documentos por cliente, CPF ou medicamento"
+            placeholder="Buscar documentos por cliente, CPF ou medicamento"
             className="input-field pl-10"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
         <button 
-          onClick={() => { setEditingRecipe(null); setFile(null); setIsModalOpen(true); }}
+          onClick={() => { setEditingRecipe(null); setIsModalOpen(true); }}
           className="btn-primary"
         >
-          <Plus size={18} /> Cadastrar Receita
+          <Plus size={18} /> Anexar documentos
         </button>
       </div>
 
       <div className="card overflow-hidden">
         <table className="w-full text-left">
           <thead>
-            <tr className="bg-gray-50 text-gray-400 text-[10px] font-black uppercase tracking-widest border-b border-gray-100">
+            <tr className="bg-gray-50 text-gray-400 text-[10px] font-semibold tracking-wide border-b border-gray-100">
               <th className="px-6 py-3">Cliente</th>
-              <th className="px-6 py-3">Medicamento / Descrição</th>
-              <th className="px-6 py-3">Médico / CRM</th>
-              <th className="px-6 py-3">Emissão</th>
-              <th className="px-6 py-3">Validade</th>
-              <th className="px-6 py-3">Anexo</th>
-              <th className="px-6 py-3 text-center">Status</th>
-              <th className="px-6 py-3"></th>
+              <th className="px-6 py-3">Documentos</th>
+              <th className="px-6 py-3">Prescrição médica</th>
+              <th className="px-6 py-3 text-right">Ações</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
-            {filtered.map((recipe: Recipe) => (
-              <tr key={recipe.id} className="hover:bg-gray-50 transition-colors">
-                <td className="px-6 py-4">
-                  <p className="text-xs font-bold text-gray-900">{recipe.clientName}</p>
-                  <p className="text-[10px] text-gray-400">{recipe.clientCpf}</p>
-                </td>
-                <td className="px-6 py-4">
-                  <p className="text-xs text-gray-600 truncate max-w-[200px]">{recipe.medicationDescription || '---'}</p>
-                </td>
-                <td className="px-6 py-4 text-xs text-gray-600">
-                  {recipe.doctorName ? `${recipe.doctorName} (${recipe.doctorCrm}/${recipe.doctorCrmUf})` : '---'}
-                </td>
-                <td className="px-6 py-4 text-xs text-gray-500">
-                  {recipe.issueDate ? new Date(recipe.issueDate).toLocaleDateString('pt-BR') : '---'}
-                </td>
-                <td className="px-6 py-4 text-xs font-bold text-gray-900">
-                  {new Date(recipe.expirationDate).toLocaleDateString('pt-BR')}
-                </td>
-                <td className="px-6 py-4">
-                  {recipe.fileUrl ? (
-                    <button 
-                      onClick={() => setPreviewOpen(recipe.fileUrl || null)}
-                      className="flex items-center gap-1.5 text-brand-600 hover:text-brand-700 font-bold text-[10px] uppercase transition-colors"
-                    >
-                      {recipe.fileType?.includes('pdf') ? <File size={12} /> : <Paperclip size={12} />}
-                      Ver Anexo
-                    </button>
-                  ) : (
-                    <span className="text-[10px] text-gray-400 italic">Sem anexo</span>
-                  )}
-                </td>
-                <td className="px-6 py-4 text-center">
-                  <span className={cn(
-                    "text-[8px] font-black uppercase px-2 py-0.5 rounded-full",
-                    recipe.status === 'valida' ? 'bg-green-100 text-green-700' :
-                    recipe.status === 'vencendo' ? 'bg-orange-100 text-orange-700' :
-                    recipe.status === 'vencida' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-700'
-                  )}>
-                    {recipe.status === 'valida' ? 'Válida' : 
-                     recipe.status === 'vencendo' ? 'Vencendo' : 
-                     recipe.status === 'vencida' ? 'Vencida' : 'Cancelada'}
-                  </span>
-                </td>
-                <td className="px-6 py-4 flex justify-end gap-2">
-                  <button 
-                    onClick={() => { setEditingRecipe(recipe); setFile(null); setIsModalOpen(true); }}
-                    className="p-1.5 text-gray-400 hover:text-brand-600 rounded transition-colors"
-                  >
-                    <ClipboardList size={16} />
-                  </button>
-                  <button 
-                    onClick={() => {
-                      if (window.confirm(`Excluir a receita de ${recipe.clientName}? Esta ação não pode ser desfeita.`)) {
-                        deleteRecipe(recipe.id);
-                      }
-                    }}
-                    className="p-1.5 text-gray-400 hover:text-red-600 rounded transition-colors"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
+          {Array.from(groupedRecipes, ([key, group]) => {
+            const documentCount = countRecipeDocuments(group.recipes);
+            return (
+              <tbody key={key} className="divide-y divide-gray-100 border-t border-gray-200">
+                {group.recipes.map((recipe, index) => (
+                  <tr key={recipe.id} className="hover:bg-gray-50 transition-colors">
+                    {index === 0 && (
+                      <th scope="rowgroup" rowSpan={group.recipes.length} className="border-r border-gray-100 bg-gray-50/60 px-6 py-4 text-left align-top font-normal">
+                        <p className="text-xs font-bold text-gray-900">{group.name}</p>
+                        {group.cpf && <p className="mt-0.5 text-[10px] text-gray-500">{group.cpf}</p>}
+                        <p className="mt-2 text-[10px] font-medium normal-case text-gray-600">{documentCount} {documentCount === 1 ? 'documento' : 'documentos'}</p>
+                      </th>
+                    )}
+                    <td className="w-[44%] px-6 py-4 align-top">
+                      <RecipeAttachmentLinks recipe={recipe} accountUid={accountUid} />
+                    </td>
+                    <td className="px-6 py-4 align-top">
+                      <PrescriptionDetails recipe={recipe} />
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          aria-label={`Editar documentos de ${group.name}`}
+                          title="Editar documentos"
+                          onClick={() => { setEditingRecipe(recipe); setIsModalOpen(true); }}
+                          className="p-1.5 text-gray-400 hover:text-brand-600 rounded transition-colors"
+                        >
+                          <ClipboardList size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Excluir documentos de ${group.name}`}
+                          title="Excluir documentos"
+                          onClick={() => {
+                            if (window.confirm(`Excluir os documentos deste registro de ${group.name}? Esta ação não pode ser desfeita.`)) {
+                              deleteRecipe(recipe.id);
+                            }
+                          }}
+                          className="p-1.5 text-gray-400 hover:text-red-600 rounded transition-colors"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            );
+          })}
+          {groupedRecipes.size === 0 && (
+            <tbody>
               <tr>
-                <td colSpan={8} className="px-6 py-12 text-center text-gray-400 italic text-sm">
-                  Nenhuma receita cadastrada encontrada.
+                <td colSpan={4} className="px-6 py-12 text-center text-gray-500 text-sm">
+                  {query ? 'Nenhum documento encontrado para esta busca.' : 'Nenhum documento anexado.'}
                 </td>
               </tr>
-            )}
-          </tbody>
+            </tbody>
+          )}
         </table>
       </div>
 
-      <AnimatePresence>
-        {isModalOpen && (
-          <div
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget && !isSaving) setIsModalOpen(false);
-            }}
-          >
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden"
-            >
-              <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-                <h3 className="text-xl font-bold">{editingRecipe ? 'Editar Receita' : 'Cadastrar Nova Receita'}</h3>
-                <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600"><X /></button>
-              </div>
-              <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Cliente *</label>
-                  <select name="clientId" defaultValue={editingRecipe?.clientId} required className="input-field">
-                    <option value="">Selecione um cliente...</option>
-                    {customers.filter((c: any) => c.isFarmaciaPopular).map((c: any) => (
-                      <option key={c.id} value={c.id}>{c.name} ({c.cpf})</option>
-                    ))}
-                  </select>
-                </div>
+      <RecipeFormModal
+        accountUid={accountUid}
+        isOpen={isModalOpen}
+        customers={customers}
+        addRecipe={addRecipe}
+        updateRecipe={updateRecipe}
+        editingRecipe={editingRecipe}
+        customerFilter={(customer) => Boolean(customer.isFarmaciaPopular)}
+        onClose={() => {
+          setIsModalOpen(false);
+          setEditingRecipe(null);
+        }}
+        onSaved={() => {
+          setIsModalOpen(false);
+          setEditingRecipe(null);
+        }}
+      />
 
-                {/* File Attachment Area */}
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Anexo da Receita *</label>
-                  <div 
-                    onClick={() => fileInputRef.current?.click()}
-                    className={cn(
-                      "border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all",
-                      file || editingRecipe?.fileUrl ? "border-brand-200 bg-brand-50/30" : "border-gray-200 hover:border-brand-400 bg-gray-50 group"
-                    )}
-                  >
-                    {!file && !editingRecipe?.fileUrl ? (
-                      <div className="space-y-2">
-                        <Download className="mx-auto text-gray-300 group-hover:text-brand-500" size={32} />
-                        <div className="text-sm">
-                          <p className="font-bold text-gray-600">Anexar receita</p>
-                          <p className="text-gray-400 text-xs mt-1">Arraste uma foto ou PDF da receita aqui ou clique para selecionar.</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-4 text-left">
-                        {(file?.type?.includes('image') || editingRecipe?.fileType?.includes('image')) ? (
-                          <div className="w-16 h-16 rounded-lg bg-white border border-gray-100 overflow-hidden shrink-0">
-                            <img src={file?.url || editingRecipe?.fileUrl} alt="Preview" className="w-full h-full object-cover" />
-                          </div>
-                        ) : (
-                          <div className="w-16 h-16 rounded-lg bg-white border border-gray-100 flex items-center justify-center shrink-0">
-                            <File className="text-brand-600" size={24} />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-bold text-gray-900 truncate">{file?.name || editingRecipe?.fileName}</p>
-                          <p className="text-[10px] text-gray-500 uppercase font-black mt-0.5">
-                            {file?.type?.split('/')[1] || editingRecipe?.fileType?.split('/')[1]} • {((file?.size || editingRecipe?.fileSize || 0) / 1024).toFixed(1)} KB
-                          </p>
-                          <div className="flex gap-2 mt-2">
-                            {((file?.type?.includes('pdf') || editingRecipe?.fileType?.includes('pdf'))) && (
-                              <button 
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); setPreviewOpen(file?.url || editingRecipe?.fileUrl || null); }}
-                                className="text-[9px] font-black text-brand-600 uppercase hover:underline"
-                              >Visualizar PDF</button>
-                            )}
-                            <button 
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); handleRemoveFile(); }}
-                              className="text-[9px] font-black text-red-600 uppercase hover:underline"
-                            >Remover</button>
-                          </div>
-                        </div>
-                        <CheckCircle2 className="text-green-500" size={20} />
-                      </div>
-                    )}
-                    <input 
-                      type="file" 
-                      ref={fileInputRef}
-                      className="hidden" 
-                      accept=".jpg,.jpeg,.png,.pdf" 
-                      onChange={handleFileChange}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Data de Emissão (Opcional)</label>
-                    <input type="date" name="issueDate" defaultValue={editingRecipe?.issueDate} className="input-field" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Data de Validade *</label>
-                    <input type="date" name="expirationDate" defaultValue={editingRecipe?.expirationDate} required className="input-field" />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Medicamento / Descrição (Opcional)</label>
-                  <textarea name="medicationDescription" defaultValue={editingRecipe?.medicationDescription} rows={2} className="input-field" placeholder="Ex: Losartana Potássica 50mg - 60 comprimidos" />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 border-t border-gray-50 pt-4 mt-2">
-                  <div className="space-y-1 md:col-span-1">
-                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Médico (Opcional)</label>
-                    <input name="doctorName" defaultValue={editingRecipe?.doctorName} className="input-field" placeholder="Nome" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">CRM (Opcional)</label>
-                    <input name="doctorCrm" defaultValue={editingRecipe?.doctorCrm} className="input-field" placeholder="000000" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">UF CRM (Opcional)</label>
-                    <input name="doctorCrmUf" defaultValue={editingRecipe?.doctorCrmUf} className="input-field" placeholder="SP" maxLength={2} />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Observações (Opcional)</label>
-                  <input name="notes" defaultValue={editingRecipe?.notes} className="input-field" placeholder="Opcional..." />
-                </div>
-
-                <div className="flex gap-3 justify-end pt-4">
-                  <button type="button" onClick={() => setIsModalOpen(false)} className="btn-secondary" disabled={isSaving}>Cancelar</button>
-                  <button type="submit" className="btn-primary disabled:opacity-60" disabled={isSaving}>{isSaving ? 'Salvando...' : 'Salvar Receita'}</button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Preview Modal */}
-      <AnimatePresence>
-        {previewOpen && (
-          <div
-            className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setPreviewOpen(null);
-            }}
-          >
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl h-[90vh] overflow-hidden flex flex-col"
-            >
-              <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-                <h3 className="font-bold">Visualização do Anexo</h3>
-                <button onClick={() => setPreviewOpen(null)} className="text-gray-400 hover:text-gray-600"><X /></button>
-              </div>
-              <div className="flex-1 bg-gray-100 relative overflow-auto">
-                {previewOpen.includes('data:application/pdf') || previewOpen.toLowerCase().includes('.pdf') ? (
-                  <iframe src={previewOpen} className="w-full h-full" />
-                ) : (
-                  <img src={previewOpen} alt="Receita" className="max-w-none mx-auto p-4" />
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
 
-function ProductsTab({ fpProducts, products, updateProduct }: any) {
+type FarmaciaPopularProductInput = {
+  name: string;
+  officialName: string;
+  activeIngredient: string;
+  presentation: string;
+  category: string;
+  ean: string;
+  governmentRepasseValue: number;
+  costPrice: number;
+  maxQuantity: number;
+  periodicityDays: number;
+  requiresPrescription: boolean;
+};
+
+const normalizeImportKey = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+const normalizeSearchText = (value: string) =>
+  normalizeImportKey(value).replace(/\d+$/, '');
+
+const parseNumberValue = (value: unknown) => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const text = String(value ?? '').trim();
+  if (!text) return 0;
+  const clean = text.replace(/[^\d,.-]/g, '');
+  if (!clean) return 0;
+  const normalized = clean.includes(',')
+    ? clean.replace(/\./g, '').replace(',', '.')
+    : clean;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const parseBooleanValue = (value: unknown, fallback = true) => {
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text) return fallback;
+  return ['1', 'sim', 's', 'yes', 'true', 'obrigatoria', 'obrigatorio'].includes(text);
+};
+
+const getImportValue = (row: Record<string, unknown>, aliases: string[]) => {
+  const normalizedAliases = aliases.map(normalizeImportKey);
+  const entry = Object.entries(row).find(([key]) => normalizedAliases.includes(normalizeImportKey(key)));
+  return entry?.[1] ?? '';
+};
+
+const mapFarmaciaPopularRow = (row: Record<string, unknown>): FarmaciaPopularProductInput | null => {
+  const officialName = String(getImportValue(row, ['nome oficial', 'produto', 'nome', 'medicamento', 'descricao', 'descricao produto'])).trim();
+  const activeIngredient = String(getImportValue(row, ['principio ativo', 'principio', 'substancia', 'substancia ativa'])).trim();
+  const presentation = String(getImportValue(row, ['apresentacao', 'forma farmaceutica', 'embalagem', 'concentracao'])).trim();
+  const ean = String(getImportValue(row, ['ean', 'gtin', 'codigo ean', 'codigo de barras', 'cod barras', 'codigo'])).replace(/\D/g, '');
+  const name = officialName || [activeIngredient, presentation].filter(Boolean).join(' ').trim();
+
+  if (!name) return null;
+
+  const costPrice = parseNumberValue(getImportValue(row, ['custo', 'preco custo', 'custo medio', 'valor custo']));
+  const governmentRepasseValue = parseNumberValue(getImportValue(row, ['repasse', 'valor repasse', 'valor governo', 'preco governo', 'valor']));
+
+  return {
+    name,
+    officialName: officialName || name,
+    activeIngredient,
+    presentation,
+    category: String(getImportValue(row, ['categoria', 'indicacao', 'patologia', 'programa'])).trim() || 'Farmacia Popular',
+    ean,
+    governmentRepasseValue,
+    costPrice,
+    maxQuantity: parseNumberValue(getImportValue(row, ['quantidade maxima', 'qtd maxima', 'limite', 'qtd max'])),
+    periodicityDays: parseNumberValue(getImportValue(row, ['periodicidade', 'dias', 'periodicidade dias'])),
+    requiresPrescription: parseBooleanValue(getImportValue(row, ['exige receita', 'receita', 'prescricao']), true)
+  };
+};
+
+const createFarmaciaPopularProduct = (data: FarmaciaPopularProductInput): Omit<Product, 'id'> => ({
+  name: data.name,
+  barcode: data.ean,
+  ean: data.ean,
+  manufacturer: '',
+  defaultSupplier: '',
+  costPrice: data.costPrice,
+  precoCusto: data.costPrice,
+  salePrice: data.governmentRepasseValue,
+  price: data.governmentRepasseValue,
+  cost: data.costPrice,
+  minStock: DEFAULT_MIN_STOCK,
+  status: 'atencao',
+  saleType: 'normal',
+  productType: 'normal',
+  saleMode: 'normal',
+  purchaseUnit: 'Unidade',
+  saleUnit: 'Unidade',
+  conversionFactor: 1,
+  unitsPerPackage: 1,
+  batches: [],
+  unit: 'un',
+  active: true,
+  isFarmaciaPopular: true,
+  fpGovernmentRepasse: data.governmentRepasseValue,
+  fpReference: data.ean,
+  farmaciaPopularData: {
+    active: true,
+    officialName: data.officialName,
+    activeIngredient: data.activeIngredient,
+    presentation: data.presentation,
+    category: data.category,
+    ean: data.ean,
+    governmentRepasseValue: data.governmentRepasseValue,
+    costPrice: data.costPrice,
+    estimatedMargin: data.governmentRepasseValue - data.costPrice,
+    maxQuantity: data.maxQuantity || undefined,
+    periodicityDays: data.periodicityDays || undefined,
+    requiresPrescription: data.requiresPrescription,
+    officialListYear: new Date().getFullYear().toString(),
+    officialListVersion: 'importada',
+    status: 'ativo'
+  }
+});
+
+function ProductsTab({ fpProducts, products, updateProduct, addProduct }: any) {
+  const toast = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
+  const [importSummary, setImportSummary] = useState<{ created: number; updated: number; ignored: number } | null>(null);
 
   const filtered = products.filter((p: Product) => 
     (p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
     p.farmaciaPopularData?.officialName?.toLowerCase().includes(searchTerm.toLowerCase())) &&
     (p.isFarmaciaPopular)
   );
+
+  const findMatchingProduct = (data: FarmaciaPopularProductInput, currentProducts: Product[]) => {
+    const ean = data.ean.replace(/\D/g, '');
+    const officialName = normalizeSearchText(data.officialName || data.name);
+
+    return currentProducts.find((product) => {
+      const productCodes = [product.barcode, product.ean, product.fpReference]
+        .map((value) => String(value || '').replace(/\D/g, ''))
+        .filter(Boolean);
+
+      if (ean && productCodes.includes(ean)) return true;
+
+      const productName = normalizeSearchText(product.name || '');
+      const productOfficialName = normalizeSearchText(product.farmaciaPopularData?.officialName || '');
+      return Boolean(officialName && (productName === officialName || productOfficialName === officialName));
+    });
+  };
+
+  const applyFarmaciaPopularData = (product: Product, data: FarmaciaPopularProductInput): Product => ({
+    ...product,
+    barcode: product.barcode || data.ean,
+    ean: product.ean || data.ean,
+    costPrice: data.costPrice || product.costPrice || 0,
+    precoCusto: data.costPrice || product.precoCusto || product.costPrice || 0,
+    salePrice: data.governmentRepasseValue || product.salePrice || 0,
+    price: data.governmentRepasseValue || product.price || product.salePrice || 0,
+    cost: data.costPrice || product.cost || 0,
+    active: true,
+    isFarmaciaPopular: true,
+    fpGovernmentRepasse: data.governmentRepasseValue || product.fpGovernmentRepasse || 0,
+    fpReference: data.ean || product.fpReference,
+    farmaciaPopularData: {
+      active: true,
+      officialName: data.officialName || product.farmaciaPopularData?.officialName || product.name,
+      activeIngredient: data.activeIngredient || product.farmaciaPopularData?.activeIngredient || '',
+      presentation: data.presentation || product.farmaciaPopularData?.presentation || '',
+      category: data.category || product.farmaciaPopularData?.category || 'Farmacia Popular',
+      ean: data.ean || product.farmaciaPopularData?.ean,
+      governmentRepasseValue: data.governmentRepasseValue || product.farmaciaPopularData?.governmentRepasseValue || product.fpGovernmentRepasse || 0,
+      costPrice: data.costPrice || product.farmaciaPopularData?.costPrice || product.costPrice || 0,
+      estimatedMargin: (data.governmentRepasseValue || 0) - (data.costPrice || 0),
+      maxQuantity: data.maxQuantity || product.farmaciaPopularData?.maxQuantity,
+      periodicityDays: data.periodicityDays || product.farmaciaPopularData?.periodicityDays,
+      requiresPrescription: data.requiresPrescription,
+      officialListYear: product.farmaciaPopularData?.officialListYear || new Date().getFullYear().toString(),
+      officialListVersion: product.farmaciaPopularData?.officialListVersion || 'importada',
+      status: 'ativo'
+    }
+  });
 
   const handleUpdateFPData = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -898,8 +774,17 @@ function ProductsTab({ fpProducts, products, updateProduct }: any) {
 
     const updatedProduct = {
       ...editingProduct,
+      isFarmaciaPopular: true,
+      fpGovernmentRepasse: repasse,
+      fpReference: (formData.get('ean') as string) || editingProduct.fpReference,
+      costPrice: cost,
+      precoCusto: cost,
+      cost,
+      salePrice: repasse || editingProduct.salePrice,
+      price: repasse || editingProduct.price || editingProduct.salePrice,
       farmaciaPopularData: {
         ...editingProduct.farmaciaPopularData!,
+        active: true,
         officialName: formData.get('officialName') as string,
         activeIngredient: formData.get('activeIngredient') as string,
         presentation: formData.get('presentation') as string,
@@ -918,6 +803,101 @@ function ProductsTab({ fpProducts, products, updateProduct }: any) {
     updateProduct(updatedProduct);
     setIsEditModalOpen(false);
     setEditingProduct(null);
+  };
+
+  const handleImportFile = async (file: File) => {
+    setSelectedFileName(file.name);
+    setIsImporting(true);
+    setImportSummary(null);
+
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const firstSheet = workbook.SheetNames[0];
+
+      if (!firstSheet) {
+        toast.warning('O arquivo selecionado nao possui planilhas.');
+        return;
+      }
+
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[firstSheet], { defval: '' });
+      const parsedRows = rows.map(mapFarmaciaPopularRow).filter((row): row is FarmaciaPopularProductInput => Boolean(row));
+
+      if (parsedRows.length === 0) {
+        toast.warning('Nenhum produto valido foi encontrado no arquivo.');
+        return;
+      }
+
+      let created = 0;
+      let updated = 0;
+      let ignored = 0;
+      const currentProducts = [...products];
+
+      parsedRows.forEach((row) => {
+        const match = findMatchingProduct(row, currentProducts);
+
+        if (match) {
+          const updatedProduct = applyFarmaciaPopularData(match, row);
+          updateProduct(updatedProduct);
+          const index = currentProducts.findIndex((product) => product.id === match.id);
+          if (index >= 0) currentProducts[index] = updatedProduct;
+          updated += 1;
+          return;
+        }
+
+        if (!row.name) {
+          ignored += 1;
+          return;
+        }
+
+        const newProduct = addProduct(createFarmaciaPopularProduct(row));
+        currentProducts.push(newProduct);
+        created += 1;
+      });
+
+      setImportSummary({ created, updated, ignored });
+      toast.success(`Lista importada: ${created} novos, ${updated} atualizados.`);
+    } catch (error) {
+      console.error(error);
+      toast.error('Nao foi possivel importar o arquivo. Confira se ele e CSV, XLS ou XLSX.');
+    } finally {
+      setIsImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleManualProductSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const data: FarmaciaPopularProductInput = {
+      name: String(formData.get('name') || '').trim(),
+      officialName: String(formData.get('officialName') || formData.get('name') || '').trim(),
+      activeIngredient: String(formData.get('activeIngredient') || '').trim(),
+      presentation: String(formData.get('presentation') || '').trim(),
+      category: String(formData.get('category') || 'Farmacia Popular').trim(),
+      ean: String(formData.get('ean') || formData.get('barcode') || '').replace(/\D/g, ''),
+      governmentRepasseValue: Number(formData.get('governmentRepasseValue')) || 0,
+      costPrice: Number(formData.get('costPrice')) || 0,
+      maxQuantity: Number(formData.get('maxQuantity')) || 0,
+      periodicityDays: Number(formData.get('periodicityDays')) || 0,
+      requiresPrescription: formData.get('requiresPrescription') === 'on'
+    };
+
+    if (!data.name) {
+      toast.warning('Informe o nome do produto.');
+      return;
+    }
+
+    const match = findMatchingProduct(data, products);
+    if (match) {
+      updateProduct(applyFarmaciaPopularData(match, data));
+      toast.success('Produto existente atualizado na Farmacia Popular.');
+    } else {
+      addProduct(createFarmaciaPopularProduct(data));
+      toast.success('Produto cadastrado na Farmacia Popular.');
+    }
+
+    setIsManualModalOpen(false);
   };
 
   return (
@@ -939,12 +919,18 @@ function ProductsTab({ fpProducts, products, updateProduct }: any) {
         >
           <FileSpreadsheet size={18} /> Importar Lista Oficial
         </button>
+        <button
+          onClick={() => setIsManualModalOpen(true)}
+          className="btn-primary flex items-center gap-2"
+        >
+          <Plus size={18} /> Cadastrar Produto
+        </button>
       </div>
 
       <div className="card overflow-hidden">
         <table className="w-full text-left">
           <thead>
-            <tr className="bg-gray-50 text-gray-400 text-[10px] font-black uppercase tracking-widest border-b border-gray-100">
+            <tr className="bg-gray-50 text-gray-400 text-[10px] font-semibold tracking-wide border-b border-gray-100">
               <th className="px-6 py-4">Produto / Nome Oficial</th>
               <th className="px-6 py-4">Princípio Ativo</th>
               <th className="px-6 py-4">Apresentação</th>
@@ -1094,7 +1080,7 @@ function ProductsTab({ fpProducts, products, updateProduct }: any) {
         )}
       </AnimatePresence>
 
-      {/* Import Modal Placeholder */}
+      {/* Import Modal */}
       <AnimatePresence>
         {isImportModalOpen && (
           <div
@@ -1115,15 +1101,142 @@ function ProductsTab({ fpProducts, products, updateProduct }: any) {
               <h3 className="text-2xl font-bold mb-2">Importar Lista Oficial</h3>
               <p className="text-gray-500 mb-8">Selecione o arquivo Excel ou CSV da lista oficial do programa Farmácia Popular enviada pelo governo.</p>
               
-              <div className="border-2 border-dashed border-gray-200 rounded-2xl p-12 mb-8 hover:border-brand-500 transition-colors cursor-pointer group">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,.xls,.xlsx"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleImportFile(file);
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isImporting}
+                className="w-full border-2 border-dashed border-gray-200 rounded-2xl p-12 mb-6 hover:border-brand-500 transition-colors cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed"
+              >
                 <Download className="mx-auto text-gray-300 group-hover:text-brand-500 mb-2" size={32} />
-                <p className="text-sm font-bold text-gray-400 group-hover:text-brand-600">Arraste o arquivo aqui ou clique para selecionar</p>
-              </div>
+                <p className="text-sm font-bold text-gray-400 group-hover:text-brand-600">
+                  {isImporting ? 'Processando arquivo...' : selectedFileName || 'Clique para selecionar CSV, XLS ou XLSX'}
+                </p>
+              </button>
+
+              {importSummary && (
+                <div className="grid grid-cols-3 gap-3 mb-8 text-center">
+                  <div className="rounded-2xl bg-green-50 p-3">
+                    <p className="text-lg font-black text-green-700">{importSummary.created}</p>
+                    <p className="text-[9px] font-black uppercase text-green-700">Novos</p>
+                  </div>
+                  <div className="rounded-2xl bg-blue-50 p-3">
+                    <p className="text-lg font-black text-blue-700">{importSummary.updated}</p>
+                    <p className="text-[9px] font-black uppercase text-blue-700">Atualizados</p>
+                  </div>
+                  <div className="rounded-2xl bg-gray-50 p-3">
+                    <p className="text-lg font-black text-gray-700">{importSummary.ignored}</p>
+                    <p className="text-[9px] font-black uppercase text-gray-500">Ignorados</p>
+                  </div>
+                </div>
+              )}
 
               <div className="flex gap-4 justify-center">
                 <button onClick={() => setIsImportModalOpen(false)} className="btn-secondary min-w-[120px]">Cancelar</button>
-                <button className="btn-primary min-w-[120px]">Processar Arquivo</button>
+                <button onClick={() => fileInputRef.current?.click()} disabled={isImporting} className="btn-primary min-w-[120px]">
+                  Selecionar Arquivo
+                </button>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Manual Product Modal */}
+      <AnimatePresence>
+        {isManualModalOpen && (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setIsManualModalOpen(false);
+            }}
+          >
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden"
+            >
+              <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-red-50/30">
+                <div className="flex items-center gap-2">
+                  <Plus className="text-red-500" size={20} />
+                  <h3 className="text-xl font-bold">Cadastrar Produto Farmacia Popular</h3>
+                </div>
+                <button onClick={() => setIsManualModalOpen(false)} className="text-gray-400 hover:text-gray-600"><X /></button>
+              </div>
+
+              <form onSubmit={handleManualProductSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Nome do Produto</label>
+                    <input name="name" required className="input-field" placeholder="Ex: Losartana 50mg" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Nome Oficial</label>
+                    <input name="officialName" className="input-field" placeholder="Nome na lista oficial" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div className="space-y-1 md:col-span-2">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Principio Ativo</label>
+                    <input name="activeIngredient" className="input-field" placeholder="Ex: Losartana Potassica" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Apresentacao</label>
+                    <input name="presentation" className="input-field" placeholder="30 comprimidos" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">EAN</label>
+                    <input name="ean" className="input-field" placeholder="789..." />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Categoria</label>
+                    <input name="category" defaultValue="Farmacia Popular" className="input-field" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Custo Medio</label>
+                    <MoneyInput name="costPrice" className="input-field" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Repasse Governo</label>
+                    <MoneyInput name="governmentRepasseValue" className="input-field" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Qtd Maxima</label>
+                    <input type="number" min="0" name="maxQuantity" className="input-field" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Periodicidade Dias</label>
+                    <input type="number" min="0" name="periodicityDays" className="input-field" />
+                  </div>
+                  <label className="flex items-center gap-2 pt-6 text-xs font-bold text-gray-700">
+                    <input type="checkbox" name="requiresPrescription" defaultChecked />
+                    Exige Receita?
+                  </label>
+                </div>
+
+                <div className="flex gap-3 justify-end pt-4">
+                  <button type="button" onClick={() => setIsManualModalOpen(false)} className="btn-secondary">Cancelar</button>
+                  <button type="submit" className="btn-primary">Cadastrar Produto</button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}
@@ -1223,7 +1336,7 @@ function ReportsTab({ fpSales, updateSale }: any) {
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
-              <tr className="bg-gray-50 text-gray-400 text-[9px] font-black uppercase tracking-widest border-b border-gray-100">
+              <tr className="bg-gray-50 text-gray-400 text-[9px] font-semibold tracking-wide border-b border-gray-100">
                 <th className="px-6 py-4">Data</th>
                 <th className="px-6 py-4">Cliente / CPF</th>
                 <th className="px-6 py-4">Produtos</th>
@@ -1268,7 +1381,7 @@ function ReportsTab({ fpSales, updateSale }: any) {
                       <button 
                         onClick={() => togglePaymentStatus(sale)}
                         className={cn(
-                          "px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-widest transition-all",
+                          "px-3 py-1 rounded-full text-[8px] font-semibold tracking-wide transition-all",
                           isPaid 
                             ? "bg-green-100 text-green-700 border border-green-200" 
                             : "bg-red-50 text-red-600 border border-red-100 hover:bg-red-100"

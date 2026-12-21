@@ -1,3 +1,5 @@
+import { paymentLabel } from './paymentLabel';
+import { availableStock, minimumStock } from './stock';
 import * as XLSX from 'xlsx';
 import { Product, ProductBatch, Sale, SaleItem } from '../types';
 
@@ -35,17 +37,15 @@ function normalizeRows(rows: unknown): Record<string, unknown>[] {
     }
 
     return Object.fromEntries(
-      Object.entries(item as Record<string, unknown>).map(([key, value]) => [key, normalizeValue(value)]),
+      Object.entries(item as Record<string, unknown>).map(([key, value]) => [key, normalizeValue(
+        typeof value === 'string' && (key === 'paymentMethod' || (key === 'description' && 'origin' in item))
+          ? paymentLabel(value) : value,
+      )]),
     );
   });
 }
 
-function totalProductStock(product: Product) {
-  return (product.batches || []).reduce((total, batch) => {
-    const quantity = batch.availableQuantity ?? batch.quantity ?? 0;
-    return batch.status === 'vencido' ? total : total + quantity;
-  }, 0);
-}
+const totalProductStock = availableStock;
 
 function buildProductRows(products: Product[]) {
   return products.map((product) => ({
@@ -55,7 +55,7 @@ function buildProductRows(products: Product[]) {
     fabricante: product.manufacturer || '',
     fornecedor_padrao: product.defaultSupplier || '',
     preco_venda: product.salePrice,
-    estoque_minimo: product.minStock,
+    estoque_minimo: minimumStock(product),
     estoque_total: totalProductStock(product),
     status: product.status,
     tipo_venda: product.saleType,
@@ -100,13 +100,13 @@ function buildSaleRows(sales: Sale[]) {
     desconto: sale.discount,
     taxa: sale.fee || 0,
     total: sale.total,
-    forma_pagamento: sale.paymentMethod,
+    forma_pagamento: paymentLabel(sale.paymentMethod),
     status: sale.status,
     responsavel: sale.responsible,
     valor_pago: sale.paidAmount ?? '',
     valor_restante: sale.remainingAmount ?? '',
     valor_pago_agora: sale.amountPaidNow ?? '',
-    valor_fiado: sale.creditAmount ?? sale.remainingAmount ?? '',
+    valor_a_prazo: sale.creditAmount ?? sale.remainingAmount ?? '',
     itens: JSON.stringify(sale.items || []),
     farmacia_popular: sale.farmaciaPopular ? JSON.stringify(sale.farmaciaPopular) : '',
   }));

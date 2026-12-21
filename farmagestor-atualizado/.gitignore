@@ -1,0 +1,14 @@
+.env.local
+.env.*.local
+.firebase/
+.fg-logo-temp/
+node_modules/
+dist/
+dist-operacao/
+release/
+release-operacao*/
+/*.log
+
+.release-work/
+.release-tools/
+/FarmaGestor-*.json

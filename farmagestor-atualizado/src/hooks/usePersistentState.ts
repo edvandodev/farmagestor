@@ -1,146 +1,95 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useState, useSyncExternalStore, useCallback, type Dispatch, type SetStateAction } from 'react';
+import type { LocalStore } from '../lib/localStore';
+import { accountStoreId } from '../lib/accountScope';
+import { markSyncPending, pendingSyncKey } from '../lib/pendingSync';
 import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
-import {
-  db,
-  enableFirebaseOfflinePersistence,
-  ensureFirebaseAuth,
-  firebaseStoreId,
-  isFirebaseConfigured,
-} from '../lib/firebase';
+import { auth, db, enableFirebaseOfflinePersistence, isFirebaseConfigured } from '../lib/firebase';
 
-const WRITE_DEBOUNCE_MS = 450;
+export function usePersistentState<T>(uid: string, localStore: LocalStore, key: string, fallback: T,
+  codec?: { encode: (value: T) => unknown; decode: (value: T) => T }) {
+  const pendingKey = pendingSyncKey(key);
+  const subscribe = useCallback((listener: () => void) => localStore.subscribe(key, listener), [localStore, key]);
+  const getSnapshot = useCallback(() => localStore.get(key, fallback), [localStore, key]);
+  const state = useSyncExternalStore(subscribe, getSnapshot);
+  const subscribePending = useCallback((listener: () => void) => localStore.subscribe(pendingKey, listener), [localStore, pendingKey]);
+  const hasPending = useSyncExternalStore(subscribePending, () => Boolean(localStore.get(pendingKey, '')));
+  const [confirmedAt, setConfirmedAt] = useState<string | null>(null);
 
-function safeStringify(value: unknown): string {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return '';
-  }
-}
-
-function readFromLocalStorage<T>(key: string, fallback: T): T {
-  try {
-    const saved = localStorage.getItem(key);
-    return saved ? (JSON.parse(saved) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeToLocalStorage<T>(key: string, value: T) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (error) {
-    console.warn(`Não foi possível salvar ${key} no armazenamento local.`, error);
-  }
-}
-
-function getStateDocument(key: string) {
-  const cleanKey = key.replace(/^farmagestor_/, '');
-  return doc(db!, 'stores', firebaseStoreId, 'appState', cleanKey);
-}
-
-export function usePersistentState<T>(key: string, fallback: T): [T, Dispatch<SetStateAction<T>>] {
-  const [state, setState] = useState<T>(() => readFromLocalStorage<T>(key, fallback));
-  const stateRef = useRef(state);
-  const lastPersistedValueRef = useRef(safeStringify(state));
-  const firebaseReadyRef = useRef(!isFirebaseConfigured);
-
-  useEffect(() => {
-    stateRef.current = state;
-    writeToLocalStorage(key, state);
-  }, [key, state]);
+  const setState: Dispatch<SetStateAction<T>> = useCallback(next => localStore.transaction(() => {
+    localStore.set(key, next, fallback);
+    if (isFirebaseConfigured) markSyncPending(localStore, key);
+  }), [localStore, key]);
 
   useEffect(() => {
     if (!db || !isFirebaseConfigured) return;
-
-    let unsubscribe: (() => void) | undefined;
+    const stateDocument = doc(db, 'stores', accountStoreId(uid), 'appState', key.replace(/^farmagestor_/, ''));
     let cancelled = false;
+    let writing = false;
+    let ready = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    const active = () => !cancelled && auth?.currentUser?.uid === uid;
 
-    const startSync = async () => {
-      await enableFirebaseOfflinePersistence();
-      await ensureFirebaseAuth();
-
-      if (cancelled) return;
-
-      const stateDocument = getStateDocument(key);
-
-      unsubscribe = onSnapshot(
-        stateDocument,
-        async (snapshot) => {
-          if (cancelled) return;
-
-          if (!snapshot.exists()) {
-            const currentState = stateRef.current;
-            lastPersistedValueRef.current = safeStringify(currentState);
-            firebaseReadyRef.current = true;
-            try {
-              await setDoc(
-                stateDocument,
-                {
-                  value: currentState,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                },
-                { merge: true },
-              );
-            } catch (error) {
-              console.warn(`Não foi possível criar o documento inicial ${key} no Firebase.`, error);
-            }
-            return;
-          }
-
-          const remoteValue = snapshot.data().value as T | undefined;
-          const nextValue = remoteValue ?? fallback;
-          const serialized = safeStringify(nextValue);
-          lastPersistedValueRef.current = serialized;
-          firebaseReadyRef.current = true;
-
-          if (serialized !== safeStringify(stateRef.current)) {
-            setState(nextValue);
-          }
-        },
-        (error) => {
-          console.warn(`Não foi possível sincronizar ${key} com o Firebase. Usando fallback local.`, error);
-          firebaseReadyRef.current = true;
-        },
-      );
+    const flush = async () => {
+      if (!ready || writing || !active()) return;
+      const pending = localStore.get(pendingKey, '');
+      if (!pending) return;
+      writing = true;
+      let retryDelay = 0;
+      try {
+        const value = localStore.get(key, fallback);
+        await setDoc(stateDocument, {
+          value: JSON.parse(JSON.stringify(codec ? codec.encode(value) : value)),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+        if (active() && localStore.get(pendingKey, '') === pending) {
+          localStore.set(pendingKey, '', '');
+          setConfirmedAt(new Date().toISOString());
+        }
+      } catch (error) {
+        console.warn('Sincronização pendente:', key, error);
+        retryDelay = 5000;
+      } finally {
+        writing = false;
+        if (active() && localStore.get(pendingKey, '')) schedule(retryDelay);
+      }
     };
 
-    void startSync();
+    const schedule = (delay = 450) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { void flush(); }, delay);
+    };
+    const stopChanges = localStore.subscribe(pendingKey, () => schedule());
+
+    void enableFirebaseOfflinePersistence().then(() => {
+      if (!active()) return;
+      unsubscribe = onSnapshot(stateDocument, { includeMetadataChanges: true }, snapshot => {
+        if (!active() || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+        ready = true;
+        setConfirmedAt(new Date().toISOString());
+        if (localStore.get(pendingKey, '')) {
+          schedule(0);
+          return;
+        }
+        if (!snapshot.exists()) {
+          markSyncPending(localStore, key);
+          return;
+        }
+        const raw = snapshot.data().value as T | undefined;
+        const remote = codec && raw !== undefined ? codec.decode(raw) : raw;
+        if (remote !== undefined && JSON.stringify(remote) !== JSON.stringify(localStore.get(key, fallback))) {
+          localStore.set(key, remote, fallback);
+        }
+      }, error => console.warn('Leitura do Firebase indisponível:', key, error));
+    });
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
       unsubscribe?.();
+      stopChanges();
     };
-  }, [key]);
+  }, [uid, key, pendingKey, localStore, codec]);
 
-  useEffect(() => {
-    if (!db || !isFirebaseConfigured || !firebaseReadyRef.current) return;
-
-    const serialized = safeStringify(state);
-    if (serialized === lastPersistedValueRef.current) return;
-
-    const stateDocument = getStateDocument(key);
-    const timer = window.setTimeout(() => {
-      setDoc(
-        stateDocument,
-        {
-          value: state,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      )
-        .then(() => {
-          lastPersistedValueRef.current = serialized;
-        })
-        .catch((error) => {
-          console.warn(`Não foi possível salvar ${key} no Firebase.`, error);
-        });
-    }, WRITE_DEBOUNCE_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [key, state]);
-
-  return [state, setState];
+  return [state, setState, { confirmedAt, hasPending }] as const;
 }

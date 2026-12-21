@@ -20,9 +20,15 @@ export interface ProductBatch {
   availableQuantity: number;
   totalCost: number;
   unitCost: number;
+  purchaseQuantity?: number;
+  unitsPerPackage?: number;
+  batchQuantity?: number;
+  manufactureDate?: string;
+  source?: string;
 }
 
 export interface Product {
+  supplierCodes?: Array<{ cnpj: string; code: string }>;
   id: string;
   name: string;
   barcode: string;
@@ -32,11 +38,19 @@ export interface Product {
   precoCusto?: number;
   salePrice: number;
   minStock: number;
+  minStockConfigured?: true;
   status: ProductStatus;
   saleType: 'normal' | 'fractioned';
+  productType?: 'normal' | 'blister' | 'cartela';
+  saleMode?: 'normal' | 'blister' | 'cartela';
   purchaseUnit: string;
   saleUnit: string;
   conversionFactor: number;
+  unitsPerPackage?: number;
+  stock?: number;
+  price?: number;
+  cost?: number;
+  ean?: string;
   batches: ProductBatch[];
   externalCode?: string;
   unit?: string;
@@ -65,7 +79,7 @@ export interface Product {
 
 export type PaymentMethod = 'Dinheiro' | 'Pix' | 'Débito' | 'Crédito' | 'Fiado' | 'Farmácia Popular';
 
-export type SaleStatus = 'pago' | 'pendente' | 'pago_parcial' | 'cancelado';
+export type SaleStatus = 'pago' | 'pendente' | 'pago_parcial' | 'cancelado' | 'estorno_parcial';
 
 export interface SaleItem {
   productId: string;
@@ -82,6 +96,7 @@ export interface SaleItem {
 }
 
 export interface Sale {
+  stockAllocations?: Array<{ productId: string; batchId: string; quantity: number; unitCost: number }>;
   id: string;
   date: string;
   customerId?: string;
@@ -102,27 +117,59 @@ export interface Sale {
     recipeDescription?: string;
     status: string;
     governmentPaymentStatus?: 'pendente' | 'recebido';
+    customerSupplement?: number;
+    customerSupplementPaymentMethod?: Exclude<PaymentMethod, 'Fiado' | 'Farmácia Popular'>;
   };
   paidAmount?: number;
   receivedAmount?: number;
   change?: number;
   remainingAmount?: number;
   amountPaidNow?: number;
+  fiadoEntryPaymentMethod?: Exclude<PaymentMethod, 'Fiado' | 'Farmácia Popular'>;
   creditAmount?: number;
+  refunds?: Array<{ id: string; date: string; reason: string; items: Array<{ productId: string; quantity: number }>; allocations?: Array<{ productId: string; batchId: string; quantity: number }>; amount: number; paymentMethod?: PaymentMethod; cashImpact: number; returnedCredit: number }>;
+}
+
+export type RecipeAttachmentCategory = 'Receita' | 'Documento pessoal' | 'Cupom fiscal' | 'Outro' | 'Extrato assinado';
+
+export interface RecipeAttachmentMetadata<Category extends string = RecipeAttachmentCategory> {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  category: Category;
+}
+
+export type RecipeAttachmentLocation =
+  { localLocation: 'desktop' | 'browser' } | { storagePath: string } | { legacyUrl: string };
+
+export type RecipeAttachment = RecipeAttachmentMetadata & RecipeAttachmentLocation;
+
+export interface SignedDebtStatement {
+  id: string;
+  customerId: string;
+  issuedAt: string;
+  saleId?: string;
+  attachments: RecipeAttachment[];
 }
 
 export interface Recipe {
   id: string;
+  customerDocuments?: true;
   clientId: string;
+  /** Compatibilidade com dados antigos; novo código deve usar clientId. */
+  customerId?: string;
   clientName: string;
   clientCpf: string;
+  attachments?: RecipeAttachment[];
   fileName?: string;
   fileType?: string;
   fileSize?: number;
   fileUrl?: string;
   fileData?: string;
+  attachmentUrl?: string;
   issueDate: string;
-  expirationDate: string;
+  expirationDate?: string;
   medicationDescription: string;
   doctorName?: string;
   doctorCrm?: string;
@@ -131,6 +178,16 @@ export interface Recipe {
   status: 'valida' | 'vencendo' | 'vencida' | 'cancelada';
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CustomerAddress {
+  cep: string;
+  city: string;
+  state: string;
+  street: string;
+  number: string;
+  district: string;
+  complement: string;
 }
 
 export interface Customer {
@@ -143,6 +200,7 @@ export interface Customer {
   email?: string;
   observacao?: string;
   address: string;
+  addressDetails?: CustomerAddress;
   createdAt: string;
   status: 'ativo' | 'inativo';
   pendingAmount: number;
@@ -181,7 +239,7 @@ export interface CashMovement {
   description: string;
   amount: number;
   paymentMethod?: PaymentMethod | 'Diversos';
-  origin: 'venda' | 'pagamento_cliente' | 'manual' | 'farmacia_popular';
+  origin: 'venda' | 'pagamento_cliente' | 'manual' | 'farmacia_popular' | 'conta' | 'estorno';
   referenceId?: string;
 }
 
@@ -193,7 +251,7 @@ export interface CashRegister {
   currentBalance: number;
 }
 
-export type InventoryMovementType = 'Entrada' | 'Saída' | 'Ajuste' | 'Perda' | 'Vencimento';
+export type InventoryMovementType = 'Entrada' | 'Saída' | 'Ajuste' | 'Perda' | 'Vencimento' | 'Devolução';
 
 export interface InventoryMovement {
   id: string;
@@ -205,9 +263,20 @@ export interface InventoryMovement {
   batchNumber?: string;
   user: string;
   notes?: string;
+  batchId?: string;
 }
 
 export interface InvoiceImportItem {
+  salePrice?: number;
+  costPrice?: number;
+  manufacturer?: string;
+  grossValue?: number;
+  freight?: number;
+  insurance?: number;
+  other?: number;
+  ipi?: number;
+  st?: number;
+  fcpST?: number;
   id: string;
   invoiceProductCode: string;
   barcode: string;
@@ -215,9 +284,12 @@ export interface InvoiceImportItem {
   ncm?: string;
   cfop?: string;
   unit: string;
+  originalUnit?: string;
   quantity: number;
   unitValue: number;
   totalValue: number;
+  discount?: number;
+  pmc?: number;
   linkedProductId?: string;
   entryType: 'normal' | 'fractioned';
   purchaseUnit: string;
@@ -225,11 +297,20 @@ export interface InvoiceImportItem {
   conversionFactor: number;
   finalStockQuantity: number;
   batchNumber?: string;
+  batchQuantity?: number;
+  manufactureDate?: string;
   expirationDate?: string;
+  batches?: Array<{
+    batchNumber?: string;
+    quantity: number;
+    manufactureDate?: string;
+    expirationDate?: string;
+  }>;
   status: 'pendente' | 'vinculado' | 'importado' | 'ignorado';
 }
 
 export interface InvoiceImport {
+  importedCost?: number;
   id: string;
   accessKey: string;
   number: string;
@@ -241,6 +322,41 @@ export interface InvoiceImport {
   importedAt: string;
   status: 'importada' | 'parcial' | 'cancelada';
   items: InvoiceImportItem[];
+  responsible: string;
+}
+
+
+export type PayableStatus = 'pendente' | 'pago' | 'vencido';
+export type PayableType = 'Conta' | 'Boleto' | 'Duplicata' | 'Despesa' | 'Outro';
+
+export type PayableAttachmentCategory = 'Documento da conta' | 'Comprovante de pagamento' | 'Outro' | 'Sem categoria';
+export type PayableAttachment = RecipeAttachmentMetadata<PayableAttachmentCategory> & RecipeAttachmentLocation;
+
+export interface LegacyPayableAttachment {
+  id: string;
+  name: string;
+  type?: string;
+  size?: number;
+  url: string;
+  uploadedAt: string;
+}
+
+export interface PayableAccount {
+  id: string;
+  description: string;
+  supplier?: string;
+  type: PayableType;
+  category?: string;
+  dueDate: string;
+  paymentDate?: string;
+  amount: number;
+  paymentMethod?: PaymentMethod | 'Boleto' | 'Transferência' | 'Diversos';
+  status: PayableStatus;
+  notes?: string;
+  attachment?: LegacyPayableAttachment;
+  attachments?: PayableAttachment[];
+  createdAt: string;
+  updatedAt: string;
   responsible: string;
 }
 

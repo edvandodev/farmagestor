@@ -100,7 +100,7 @@ export default function MoneyInput({
       return;
     }
 
-    if (/^\d$/.test(event.key) || ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'].includes(event.key)) {
+    if (/^\d$/.test(event.key) || ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Escape'].includes(event.key)) {
       return;
     }
 

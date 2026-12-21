@@ -1,5 +1,4 @@
 import React from 'react';
-import { Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 type AppLogoProps = {
@@ -9,29 +8,32 @@ type AppLogoProps = {
 };
 
 const sizeClasses = {
-  sm: 'w-8 h-8 rounded-lg',
+  sm: 'w-8 h-8 rounded-xl',
   md: 'w-12 h-12 rounded-2xl',
   lg: 'w-16 h-16 rounded-[1.35rem]',
-};
-
-const iconSizes = {
-  sm: 18,
-  md: 26,
-  lg: 34,
 };
 
 export default function AppLogo({ className, iconClassName, size = 'md' }: AppLogoProps) {
   return (
     <div
       className={cn(
-        'relative overflow-hidden bg-gradient-to-br from-brand-500 via-brand-600 to-brand-800 text-white shadow-lg shadow-brand-200 flex items-center justify-center shrink-0',
+        'relative overflow-hidden bg-white text-brand-700 shadow-lg shadow-brand-200/70 ring-1 ring-brand-100 flex items-center justify-center shrink-0',
         sizeClasses[size],
         className,
       )}
     >
-      <div className="absolute inset-0 bg-white/10 rounded-full -translate-x-1/2 -translate-y-1/2" />
-      <div className="absolute -right-3 -bottom-3 w-8 h-8 rounded-full bg-white/10" />
-      <Plus size={iconSizes[size]} strokeWidth={3.5} className={cn('relative z-10', iconClassName)} />
+      <div className="absolute inset-0 bg-gradient-to-br from-brand-50 via-white to-green-50" />
+      <svg
+        viewBox="0 0 40 40"
+        aria-hidden="true"
+        className={cn('relative z-10 h-3/4 w-3/4', iconClassName)}
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <rect x="6" y="6" width="28" height="28" rx="9" fill="currentColor" fillOpacity="0.08" />
+        <path d="M20 10v20M10 20h20" stroke="currentColor" strokeWidth="4.2" strokeLinecap="round" />
+        <path d="M27.5 12.5l-15 15" stroke="#22C55E" strokeWidth="3.2" strokeLinecap="round" opacity="0.95" />
+      </svg>
     </div>
   );
 }

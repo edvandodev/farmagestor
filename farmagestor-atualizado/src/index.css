@@ -1,29 +1,65 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   
-  --color-brand-50: #f0fdf4;
-  --color-brand-100: #dcfce7;
-  --color-brand-200: #bbf7d0;
-  --color-brand-300: #86efac;
-  --color-brand-400: #4ade80;
-  --color-brand-500: #22c55e;
-  --color-brand-600: #16a34a;
-  --color-brand-700: #15803d;
-  --color-brand-800: #166534;
-  --color-brand-900: #14532d;
+  --color-brand-50: #EFF6FF;
+  --color-brand-100: #DBEAFE;
+  --color-brand-200: #BFDBFE;
+  --color-brand-300: #93C5FD;
+  --color-brand-400: #60A5FA;
+  --color-brand-500: #3B82F6;
+  --color-brand-600: #2563EB;
+  --color-brand-700: #1D4ED8;
+  --color-brand-800: #1E40AF;
+  --color-brand-900: #1E3A8A;
 }
 
 @layer base {
   body {
-    @apply font-sans bg-gray-50 text-gray-900;
+    @apply font-sans bg-[#f8f9fa] text-gray-900 antialiased;
   }
   
   h1, h2, h3, h4, h5, h6 {
     @apply font-sans font-semibold tracking-tight;
+  }
+
+  button, input, select, textarea {
+    @apply transition-all duration-200 ease-out;
+  }
+
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    @apply outline-none ring-4 ring-brand-500/15 border-brand-500;
+  }
+
+  table {
+    @apply w-full border-collapse text-left;
+  }
+
+  thead {
+    @apply sticky top-0 z-10;
+  }
+
+  th {
+    @apply bg-gray-50/90 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-gray-500 backdrop-blur;
+  }
+
+  td {
+    @apply px-5 py-4 align-middle text-sm text-gray-700;
+  }
+
+  tbody tr {
+    @apply border-b border-gray-100 transition-colors duration-200 ease-out;
+  }
+
+  tbody tr:nth-child(even) {
+    @apply bg-gray-50/25;
+  }
+
+  tbody tr:hover {
+    @apply bg-brand-50/35;
   }
 }
 
@@ -36,24 +72,61 @@
 }
 
 @layer components {
+  .settings-page section {
+    @apply overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm;
+  }
+
+  .settings-page section > div:first-child {
+    @apply flex items-center gap-3 border-b border-gray-100 px-5 py-4 text-gray-900 sm:px-6;
+  }
+
+  .settings-page section > div:first-child h3 {
+    @apply text-base font-bold;
+  }
+
+  .settings-page section > .card {
+    @apply mt-0 rounded-none border-0 shadow-none;
+  }
+
   .card {
-    @apply bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden;
+    @apply bg-[#FFFEFE] rounded-2xl border border-white/80 shadow-sm overflow-hidden transition-all duration-200 ease-out;
+  }
+
+  .card-hover {
+    @apply hover:-translate-y-0.5 hover:border-gray-200 hover:shadow-md;
   }
   
   .input-field {
-    @apply w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all;
+    @apply w-full min-h-10 px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus:border-brand-500 transition-all duration-200 ease-out;
   }
   
   .btn-primary {
-    @apply px-4 py-2 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 transition-colors flex items-center justify-center gap-2;
+    @apply min-h-10 px-4 py-2.5 bg-brand-600 text-white rounded-xl font-semibold hover:bg-brand-700 shadow-sm shadow-brand-200 hover:shadow-md hover:shadow-brand-200 active:scale-[0.98] transition-all duration-200 ease-out flex items-center justify-center gap-2;
   }
   
   .btn-secondary {
-    @apply px-4 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2;
+    @apply min-h-10 px-4 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 hover:border-gray-300 active:scale-[0.98] transition-all duration-200 ease-out flex items-center justify-center gap-2;
   }
 
   .badge {
-    @apply px-2 py-0.5 rounded-full text-xs font-medium;
+    @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold;
+  }
+
+  .page-shell {
+    @apply space-y-6;
+    animation: page-fade-in 220ms ease-out;
+  }
+
+  .section-heading {
+    @apply text-lg font-bold text-gray-900;
+  }
+
+  .section-subtitle {
+    @apply text-sm text-gray-500;
+  }
+
+  .icon-surface {
+    @apply flex items-center justify-center rounded-xl bg-brand-50 text-brand-600;
   }
   
   .badge-success { @apply bg-green-100 text-green-700; }
@@ -62,7 +135,147 @@
   .badge-info { @apply bg-blue-100 text-blue-700; }
 }
 
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Scrollbar fino e discreto para deixar a navegação mais polida */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(37, 99, 235, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(37, 99, 235, 0.38);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(37, 99, 235, 0.56);
+}
+
+.credit-sale-history tbody td {
+  font-size: 0.95em;
+}
+
+.credit-sale-print {
+  display: none;
+}
+
 @media print {
+  body:has(> :is(.credit-sale-print, .customer-payment-print)) > :not(.credit-sale-print, .customer-payment-print) {
+    display: none !important;
+  }
+
+  body:has(> :is(.credit-sale-print, .customer-payment-print)) {
+    position: static !important;
+    overflow: visible !important;
+    margin: 0 !important;
+  }
+
+  .credit-sale-print {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 128mm;
+    margin: 0;
+  }
+
+  .credit-sale-print .credit-sale-document {
+    font-size: 10pt;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .credit-sale-header {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 5mm;
+    padding-bottom: 4mm;
+  }
+
+  .credit-sale-header img {
+    width: 44mm;
+  }
+
+  .credit-sale-reference {
+    text-align: right;
+  }
+
+  .credit-sale-reference h3 {
+    font-size: 12pt;
+    line-height: 1.25;
+  }
+
+  .credit-sale-customer {
+    padding-block: 4mm;
+  }
+
+  .credit-sale-document th,
+  .credit-sale-document td {
+    padding: 2mm 2mm;
+  }
+
+  .credit-sale-document :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .credit-sale-document :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  .credit-sale-document footer {
+    padding-top: 4mm;
+  }
+
+  .credit-sale-history {
+    padding-top: 1.5mm;
+    font-size: 8pt;
+    line-height: 1.25;
+  }
+
+  .credit-sale-history :is(th, td) {
+    padding-block: 0.8mm;
+  }
+
+  .credit-sale-history[data-density="compact"] {
+    font-size: 7.75pt;
+  }
+
+  .credit-sale-history[data-density="dense"] {
+    font-size: 7.5pt;
+    line-height: 1.15;
+  }
+
+  .credit-sale-history[data-density="dense"] td {
+    padding-block: 0.5mm;
+  }
+
+  .credit-sale-signature {
+    margin-top: 10mm;
+    column-gap: 6mm;
+  }
+
+  .credit-sale-document tr,
+  .credit-sale-document footer {
+    break-inside: avoid;
+  }
+
   body {
     background: white !important;
   }
@@ -76,4 +289,25 @@
     border: none !important;
     box-shadow: none !important;
   }
+}
+
+@keyframes surface-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dialog-scale-in {
+  from { scale: 0.985; }
+  to { scale: 1; }
+}
+
+@keyframes customer-results-in {
+  from { opacity: 0; translate: 0 -3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .customer-results-enter { animation: customer-results-in 100ms ease-out; }
+  .modal-enter { animation: surface-fade-in 140ms ease-out; }
+  .modal-enter > [aria-modal="true"] { animation: dialog-scale-in 140ms ease-out; }
 }

@@ -1,28 +1,24 @@
 import { initializeApp, getApp, getApps, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
-import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
+import { getAuth, type Auth, type User } from 'firebase/auth';
 import { enableIndexedDbPersistence, getFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 
 const firebaseConfig: FirebaseOptions = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: (import.meta.env || {}).VITE_FIREBASE_API_KEY,
+  authDomain: (import.meta.env || {}).VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: (import.meta.env || {}).VITE_FIREBASE_PROJECT_ID,
+  storageBucket: (import.meta.env || {}).VITE_FIREBASE_STORAGE_BUCKET,
+  appId: (import.meta.env || {}).VITE_FIREBASE_APP_ID,
 };
 
 const requiredConfigValues = [
   firebaseConfig.apiKey,
   firebaseConfig.authDomain,
   firebaseConfig.projectId,
-  firebaseConfig.storageBucket,
-  firebaseConfig.messagingSenderId,
   firebaseConfig.appId,
 ];
 
-export const isFirebaseConfigured = requiredConfigValues.every(Boolean);
-export const firebaseStoreId = import.meta.env.VITE_FIREBASE_STORE_ID || 'matriz';
+export const isFirebaseConfigured = (import.meta.env || {}).VITE_ENABLE_FIREBASE === 'true' && requiredConfigValues.every(Boolean);
 
 export const firebaseApp: FirebaseApp | null = isFirebaseConfigured
   ? getApps().length > 0
@@ -34,23 +30,11 @@ export const auth: Auth | null = firebaseApp ? getAuth(firebaseApp) : null;
 export const db: Firestore | null = firebaseApp ? getFirestore(firebaseApp) : null;
 export const storage: FirebaseStorage | null = firebaseApp ? getStorage(firebaseApp) : null;
 
-let authPromise: Promise<void> | null = null;
-let persistencePromise: Promise<void> | null = null;
-
-export function ensureFirebaseAuth(): Promise<void> {
-  if (!auth) return Promise.resolve();
-  if (auth.currentUser) return Promise.resolve();
-
-  if (!authPromise) {
-    authPromise = signInAnonymously(auth)
-      .then(() => undefined)
-      .catch((error) => {
-        console.warn('Firebase Auth anônimo não está disponível. Verifique o provedor Anonymous no Firebase Console.', error);
-      });
-  }
-
-  return authPromise;
+export function isEmailPasswordUser(user: User | null | undefined): user is User {
+  return Boolean(user && !user.isAnonymous && user.providerData.some(({ providerId }) => providerId === 'password'));
 }
+
+let persistencePromise: Promise<void> | null = null;
 
 export function enableFirebaseOfflinePersistence(): Promise<void> {
   if (!db) return Promise.resolve();
