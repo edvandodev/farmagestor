@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   update:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 15
     defaults:
       run:
@@ -25,10 +25,13 @@ jobs:
           npm run desktop:build
       - name: Instalar no Windows temporário
         run: |
-          $dir = "$env:RUNNER_TEMP\FarmaTeste"
-          $p = Start-Process -FilePath '.\release-operacao\FarmaGestor-Operacao-Setup-1.2.9.exe' -ArgumentList "/S /currentuser /D=$dir" -Wait -PassThru
-          if ($p.ExitCode) { throw "NSIS $($p.ExitCode)" }
-          $exe = "$dir\FarmaGestor Operacao.exe"
+          $dir = "$env:LOCALAPPDATA\Programs"
+          $p = Start-Process -FilePath '.\release-operacao\FarmaGestor-Operacao-Setup-1.2.9.exe' -ArgumentList "/S /currentuser" -Wait -PassThru
+                    if ($p.ExitCode) {
+            Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000} -MaxEvents 3 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Message
+            throw "NSIS $($p.ExitCode)"
+          }
+          $exe = (Get-ChildItem $dir -Filter 'FarmaGestor Operacao.exe' -Recurse | Select-Object -First 1).FullName
           if (!(Test-Path $exe)) { throw 'Instalação ausente' }
           "APP_EXE=$exe" >> $env:GITHUB_ENV
           npm install --prefix "$env:RUNNER_TEMP\automation" --ignore-scripts playwright-core@1.56.1

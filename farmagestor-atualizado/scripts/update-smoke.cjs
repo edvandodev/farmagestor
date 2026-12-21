@@ -4,7 +4,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { RUNNER_TEMP, APP_EXE, TARGET, GITHUB_ACTIONS } = process.env;
 assert.equal(GITHUB_ACTIONS, 'true');
-assert.equal(APP_EXE, join(RUNNER_TEMP, 'FarmaTeste', 'FarmaGestor Operacao.exe'));
+assert.ok(APP_EXE.startsWith(join(process.env.LOCALAPPDATA, 'Programs') + '\\') && APP_EXE.endsWith('\\FarmaGestor Operacao.exe'));
 const { _electron } = require(join(RUNNER_TEMP, 'automation/node_modules/playwright-core'));
 
 async function test() {
