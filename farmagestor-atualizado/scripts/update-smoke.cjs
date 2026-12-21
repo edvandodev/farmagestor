@@ -32,13 +32,17 @@ async function test() {
   for (let i = 0; i < 60; i++) {
     await sleep(2000);
     const result = execFileSync('powershell.exe', ['-NoProfile', '-Command',
-      "Get-Process -Name 'FarmaGestor Operacao' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:APP_EXE -and $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.MainModule.FileVersionInfo.ProductVersion }; exit 0"
+      "Get-Process -Name 'FarmaGestor Operacao' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:APP_EXE -and $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.MainModule.FileVersionInfo.FileVersion }; exit 0"
     ], { encoding: 'utf8' }).trim();
+    if (i % 10 === 0 || result) console.log('Versão da janela', result || 'aguardando');
     if (result === TARGET) {
       console.log('Janela reaberta com a versão', result);
       return;
     }
   }
+  console.log(execFileSync('powershell.exe', ['-NoProfile', '-Command',
+    "Get-Item $env:APP_EXE | Select-Object -ExpandProperty VersionInfo | Select-Object FileVersion,ProductVersion; Get-Process *Farma* | Select-Object Path,MainWindowHandle,MainWindowTitle"
+  ], {encoding: 'utf8'}));
   throw Error('Reinício na nova versão não confirmado');
 }
 test().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
